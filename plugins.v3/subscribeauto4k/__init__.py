@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 import re
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import pytz
@@ -14,15 +15,23 @@ from app.sdk.logging import logger
 
 RESOLUTION_4K = "4K|2160p|x2160"
 MAX_HISTORY = 50
+_HISTORY_LOCK = threading.Lock()
 
 
-def _safe_int(val: Any, default: int = 2020) -> int:
+def _clamp_year(val: Any, default: int = 2020, low: int = 1900, high: int = 2100) -> int:
     try:
         if val is None or str(val).strip() == "":
             return default
-        return int(float(str(val).strip()))
+        parsed = int(float(str(val).strip()))
     except (TypeError, ValueError):
         return default
+    return max(low, min(high, parsed))
+
+
+def _field(obj: Any, name: str) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(name)
+    return getattr(obj, name, None)
 
 
 def _parse_year(val: Any) -> Optional[int]:
@@ -40,7 +49,7 @@ class SubscribeAuto4K(_PluginBase):
     # 插件圖標
     plugin_icon = "https://raw.githubusercontent.com/fAfaqewfqaf/MoviePilot-SubscribeAuto4K/main/icons/subscribeauto4k.svg"
     # 插件版本
-    plugin_version = "1.0.1"
+    plugin_version = "1.0.2"
     # 插件作者
     plugin_author = "fAfaqewfqaf"
     # 作者主頁
@@ -67,19 +76,11 @@ class SubscribeAuto4K(_PluginBase):
             self._enabled = bool(config.get("enabled", False))
             self._onlyonce = bool(config.get("onlyonce", False))
             self._movie_enabled = bool(config.get("movie_enabled", True))
-            self._movie_min_year = _safe_int(config.get("movie_min_year"), 2020)
+            self._movie_min_year = _clamp_year(config.get("movie_min_year"), 2020)
             self._tv_enabled = bool(config.get("tv_enabled", False))
-            self._tv_min_year = _safe_int(config.get("tv_min_year"), 2020)
+            self._tv_min_year = _clamp_year(config.get("tv_min_year"), 2020)
 
-        if self._enabled and self._onlyonce:
-            self._scheduler = BackgroundScheduler(timezone=settings.TZ)
-            logger.info("[訂閱按年份自動設 4K] 已排程立即掃描現有空白解析度訂閱...")
-            self._scheduler.add_job(
-                func=self._run_batch,
-                trigger="date",
-                run_date=datetime.now(tz=pytz.timezone(settings.TZ)) + timedelta(seconds=2),
-                name="訂閱按年份自動設 4K 一次性掃描",
-            )
+        if self._onlyonce:
             self._onlyonce = False
             self.update_config(
                 {
@@ -91,8 +92,19 @@ class SubscribeAuto4K(_PluginBase):
                     "tv_min_year": self._tv_min_year,
                 }
             )
-            if self._scheduler.get_jobs():
-                self._scheduler.start()
+            if self._enabled:
+                self._scheduler = BackgroundScheduler(timezone=settings.TZ)
+                logger.info("[訂閱按年份自動設 4K] 已排程立即掃描現有空白解析度訂閱...")
+                self._scheduler.add_job(
+                    func=self._run_batch,
+                    trigger="date",
+                    run_date=datetime.now(tz=pytz.timezone(settings.TZ)) + timedelta(seconds=2),
+                    name="訂閱按年份自動設 4K 一次性掃描",
+                )
+                if self._scheduler.get_jobs():
+                    self._scheduler.start()
+            else:
+                logger.info("[訂閱按年份自動設 4K] 插件目前未啟用，已重設「立即執行一次」並略過批次掃描。")
 
     def _should_set_4k(
         self, sub_type: Any, year_val: Any, current_resolution: Any
@@ -116,21 +128,22 @@ class SubscribeAuto4K(_PluginBase):
         return False, year
 
     def _record_history(self, title: str, media_type: str, year: int, source: str) -> None:
-        history = self.get_data("history") or []
-        if not isinstance(history, list):
-            history = []
-        history.insert(
-            0,
-            {
-                "title": title,
-                "type": "電影" if media_type in (MediaType.MOVIE.value, "电影", "電影") else "電視劇",
-                "year": year,
-                "resolution": "4K (2160p)",
-                "source": source,
-                "time": datetime.now(tz=pytz.timezone(settings.TZ)).strftime("%Y-%m-%d %H:%M:%S"),
-            },
-        )
-        self.save_data("history", history[:MAX_HISTORY])
+        with _HISTORY_LOCK:
+            history = self.get_data("history") or []
+            if not isinstance(history, list):
+                history = []
+            history.insert(
+                0,
+                {
+                    "title": title,
+                    "type": "電影" if media_type in (MediaType.MOVIE.value, "电影", "電影") else "電視劇",
+                    "year": year,
+                    "resolution": "4K (2160p)",
+                    "source": source,
+                    "time": datetime.now(tz=pytz.timezone(settings.TZ)).strftime("%Y-%m-%d %H:%M:%S"),
+                },
+            )
+            self.save_data("history", history[:MAX_HISTORY])
 
     @eventmanager.register(EventType.SubscribeAdded)
     def on_subscribe_added(self, event: Any = None) -> None:
@@ -139,49 +152,55 @@ class SubscribeAuto4K(_PluginBase):
         """
         if not self._enabled or not event:
             return
-        event_data = getattr(event, "event_data", None) or {}
-        sid = event_data.get("subscribe_id")
-        if not sid:
-            return
+        try:
+            event_data = getattr(event, "event_data", None) or {}
+            sid = event_data.get("subscribe_id")
+            if not sid:
+                return
 
-        mediainfo = event_data.get("mediainfo") or {}
-        oper = SubscribeOper()
-        sub = oper.get(sid)
-        if not sub:
-            logger.warning(f"[訂閱按年份自動設 4K] 找不到訂閱 ID={sid}，略過處理。")
-            return
+            mediainfo = event_data.get("mediainfo") or {}
+            oper = SubscribeOper()
+            sub = oper.get(sid)
+            if not sub:
+                logger.warning(f"[訂閱按年份自動設 4K] 找不到訂閱 ID={sid}，略過處理。")
+                return
 
-        matched, year = self._should_set_4k(
-            sub.type,
-            sub.year or mediainfo.get("year"),
-            sub.resolution,
-        )
-        if not matched or year is None:
-            return
+            matched, year = self._should_set_4k(
+                sub.type,
+                sub.year or _field(mediainfo, "year"),
+                sub.resolution,
+            )
+            if not matched or year is None:
+                return
 
-        oper.update(sub.id, {"resolution": RESOLUTION_4K})
-        title = str(sub.name or mediainfo.get("title") or f"ID:{sub.id}")
-        self._record_history(title=title, media_type=str(sub.type or ""), year=year, source="新增訂閱")
-        logger.info(f"[訂閱按年份自動設 4K] 已將新訂閱《{title}》({year}) 解析度設為 4K。")
+            oper.update(sub.id, {"resolution": RESOLUTION_4K})
+            title = str(sub.name or _field(mediainfo, "title") or f"ID:{sub.id}")
+            self._record_history(title=title, media_type=str(sub.type or ""), year=year, source="新增訂閱")
+            logger.info(f"[訂閱按年份自動設 4K] 已將新訂閱《{title}》({year}) 解析度設為 4K。")
+        except Exception as e:
+            logger.error(f"[訂閱按年份自動設 4K] 處理新增訂閱事件失敗：{e}")
 
     def _run_batch(self) -> None:
         """
         一次性掃描現有空白解析度的訂閱並依規則設為 4K。
         """
-        oper = SubscribeOper()
-        subs = oper.list() or []
-        updated = 0
-        skipped = 0
-        for sub in subs:
-            matched, year = self._should_set_4k(sub.type, sub.year, sub.resolution)
-            if not matched or year is None:
-                skipped += 1
-                continue
-            oper.update(sub.id, {"resolution": RESOLUTION_4K})
-            title = str(sub.name or f"ID:{sub.id}")
-            self._record_history(title=title, media_type=str(sub.type or ""), year=year, source="批次掃描")
-            updated += 1
-        logger.info(f"[訂閱按年份自動設 4K] 已完成現有訂閱掃描：更新 {updated} 項、略過 {skipped} 項。")
+        try:
+            oper = SubscribeOper()
+            subs = oper.list() or []
+            updated = 0
+            skipped = 0
+            for sub in subs:
+                matched, year = self._should_set_4k(sub.type, sub.year, sub.resolution)
+                if not matched or year is None:
+                    skipped += 1
+                    continue
+                oper.update(sub.id, {"resolution": RESOLUTION_4K})
+                title = str(sub.name or f"ID:{sub.id}")
+                self._record_history(title=title, media_type=str(sub.type or ""), year=year, source="批次掃描")
+                updated += 1
+            logger.info(f"[訂閱按年份自動設 4K] 已完成現有訂閱掃描：更新 {updated} 項、略過 {skipped} 項。")
+        except Exception as e:
+            logger.error(f"[訂閱按年份自動設 4K] 執行批次掃描失敗：{e}")
 
     def get_state(self) -> bool:
         return self._enabled
