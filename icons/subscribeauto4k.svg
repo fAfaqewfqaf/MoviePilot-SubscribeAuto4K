@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E1B4B"/>
+      <stop offset="50%" stop-color="#4C1D95"/>
+      <stop offset="100%" stop-color="#701A75"/>
+    </linearGradient>
+    <radialGradient id="goldGlow" cx="72%" cy="28%" r="60%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="goldText" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="58%" stop-color="#FEF3C7"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+    <linearGradient id="sparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <filter id="textShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#0F0720" flood-opacity="0.55"/>
+    </filter>
+    <filter id="sparkGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Rounded App Icon Container -->
+  <rect x="4" y="4" width="248" height="248" rx="54" fill="url(#bgGrad)"/>
+  <rect x="4" y="4" width="248" height="248" rx="54" fill="url(#goldGlow)"/>
+  <rect x="5" y="5" width="246" height="246" rx="53" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="2"/>
+
+  <!-- Subtle Cinema Film-Strip Sprocket Holes -->
+  <g fill="rgba(255,255,255,0.16)">
+    <rect x="44" y="24" width="20" height="12" rx="4"/>
+    <rect x="81" y="24" width="20" height="12" rx="4"/>
+    <rect x="118" y="24" width="20" height="12" rx="4"/>
+    <rect x="155" y="24" width="20" height="12" rx="4"/>
+    <rect x="192" y="24" width="20" height="12" rx="4"/>
+
+    <rect x="44" y="220" width="20" height="12" rx="4"/>
+    <rect x="81" y="220" width="20" height="12" rx="4"/>
+    <rect x="118" y="220" width="20" height="12" rx="4"/>
+    <rect x="155" y="220" width="20" height="12" rx="4"/>
+    <rect x="192" y="220" width="20" height="12" rx="4"/>
+  </g>
+
+  <!-- Inner Cinema Frame Accent -->
+  <rect x="30" y="52" width="196" height="152" rx="24" fill="rgba(15,10,40,0.34)" stroke="rgba(255,255,255,0.18)" stroke-width="2"/>
+
+  <!-- Bold 4K Typography -->
+  <text x="128" y="142"
+        text-anchor="middle"
+        font-family="'Segoe UI', Arial, Helvetica, sans-serif"
+        font-weight="900"
+        font-size="94"
+        letter-spacing="-2"
+        fill="url(#goldText)"
+        filter="url(#textShadow)">4K</text>
+
+  <!-- Subtle AUTO Pill Badge -->
+  <rect x="80" y="160" width="96" height="28" rx="14" fill="rgba(245,158,11,0.22)" stroke="#FBBF24" stroke-width="1.8"/>
+  <text x="128" y="179"
+        text-anchor="middle"
+        font-family="'Segoe UI', Arial, Helvetica, sans-serif"
+        font-weight="800"
+        font-size="14"
+        letter-spacing="3"
+        fill="#FDE68A">AUTO</text>
+
+  <!-- Glowing 4-Point Auto Sparkle (Upper Right) -->
+  <path d="M 198 48 Q 200 66 218 68 Q 200 70 198 88 Q 196 70 178 68 Q 196 66 198 48 Z"
+        fill="url(#sparkGrad)"
+        filter="url(#sparkGlow)"/>
+</svg>
