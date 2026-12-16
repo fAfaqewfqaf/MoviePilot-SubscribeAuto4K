@@ -47,9 +47,9 @@ class SubscribeAuto4K(_PluginBase):
     # 插件描述
     plugin_desc = "新增訂閱（或手動執行一次）時，依電影／電視劇年份自動預設解析度為 4K，保留手動設定且不影響舊片。"
     # 插件圖標
-    plugin_icon = "https://raw.githubusercontent.com/fAfaqewfqaf/MoviePilot-SubscribeAuto4K/main/icons/subscribeauto4k.svg"
+    plugin_icon = "https://raw.githubusercontent.com/fAfaqewfqaf/MoviePilot-SubscribeAuto4K/main/icons/subscribeauto4k.png"
     # 插件版本
-    plugin_version = "1.0.2"
+    plugin_version = "1.0.3"
     # 插件作者
     plugin_author = "fAfaqewfqaf"
     # 作者主頁
