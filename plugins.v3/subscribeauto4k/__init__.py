@@ -8,7 +8,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.db.oper.subscribe import SubscribeOper
 from app.plugins import _PluginBase
-from app.schemas.types import EventType, MediaType
+from app.schemas.types import EventType, MediaType, NotificationType
 from app.sdk.config import settings
 from app.sdk.events import eventmanager
 from app.sdk.logging import logger
@@ -16,6 +16,8 @@ from app.sdk.logging import logger
 RESOLUTION_4K = "4K|2160p|x2160"
 MAX_HISTORY = 50
 _HISTORY_LOCK = threading.Lock()
+_FAILSAFE_LOCK = threading.Lock()
+_STRUCTURAL_ERRORS = (AttributeError, TypeError, ImportError, KeyError)
 
 
 def _clamp_year(val: Any, default: int = 2020, low: int = 1900, high: int = 2100) -> int:
@@ -49,7 +51,7 @@ class SubscribeAuto4K(_PluginBase):
     # 插件圖標
     plugin_icon = "https://raw.githubusercontent.com/fAfaqewfqaf/MoviePilot-SubscribeAuto4K/main/icons/subscribeauto4k.png"
     # 插件版本
-    plugin_version = "1.0.3"
+    plugin_version = "1.0.4"
     # 插件作者
     plugin_author = "fAfaqewfqaf"
     # 作者主頁
@@ -68,6 +70,47 @@ class SubscribeAuto4K(_PluginBase):
     _tv_enabled: bool = False
     _tv_min_year: int = 2020
     _scheduler: Optional[BackgroundScheduler] = None
+    _failsafe_tripped: bool = False
+
+    def _current_config(self) -> Dict[str, Any]:
+        return {
+            "enabled": self._enabled,
+            "onlyonce": self._onlyonce,
+            "movie_enabled": self._movie_enabled,
+            "movie_min_year": self._movie_min_year,
+            "tv_enabled": self._tv_enabled,
+            "tv_min_year": self._tv_min_year,
+        }
+
+    def _trigger_failsafe(self, reason: str) -> None:
+        with _FAILSAFE_LOCK:
+            if self._failsafe_tripped:
+                return
+            self._failsafe_tripped = True
+
+        logger.error(f"[訂閱按年份自動設 4K] {reason}，啟動 Fail-Safe 自動關閉插件。")
+        self.stop_service()
+        self._enabled = False
+        self._onlyonce = False
+        try:
+            self.update_config(self._current_config())
+        except Exception as err:
+            logger.error(f"[訂閱按年份自動設 4K] Fail-Safe 持久化開關狀態失敗：{err}")
+
+        now_str = datetime.now(tz=pytz.timezone(settings.TZ)).strftime("%Y-%m-%d %H:%M:%S")
+        self.save_data("last_error", f"{now_str}｜{reason}")
+        try:
+            self.post_message(
+                mtype=NotificationType.Plugin,
+                title=f"⚠️ {self.plugin_name} 已觸發 Fail-Safe 自動停用",
+                text=(
+                    f"原因：{reason}\n時間：{now_str}\n\n"
+                    "已自動關閉插件並停止排程，以保護 MoviePilot 本體正常運作。"
+                    "請檢查版本相容性後再手動重新啟用。"
+                ),
+            )
+        except Exception as err:
+            logger.warning(f"[訂閱按年份自動設 4K] Fail-Safe 通知推播失敗：{err}")
 
     def init_plugin(self, config: Optional[dict] = None) -> None:
         self.stop_service()
@@ -80,18 +123,20 @@ class SubscribeAuto4K(_PluginBase):
             self._tv_enabled = bool(config.get("tv_enabled", False))
             self._tv_min_year = _clamp_year(config.get("tv_min_year"), 2020)
 
+        if self._enabled:
+            self._failsafe_tripped = False
+            try:
+                for method_name in ("get", "list", "update"):
+                    if not callable(getattr(SubscribeOper, method_name, None)):
+                        raise AttributeError(f"SubscribeOper 缺少必要方法 {method_name}")
+                self.save_data("last_error", "")
+            except Exception as err:
+                self._trigger_failsafe(f"啟動介面相容性檢查失敗：{err}")
+                return
+
         if self._onlyonce:
             self._onlyonce = False
-            self.update_config(
-                {
-                    "enabled": self._enabled,
-                    "onlyonce": False,
-                    "movie_enabled": self._movie_enabled,
-                    "movie_min_year": self._movie_min_year,
-                    "tv_enabled": self._tv_enabled,
-                    "tv_min_year": self._tv_min_year,
-                }
-            )
+            self.update_config(self._current_config())
             if self._enabled:
                 self._scheduler = BackgroundScheduler(timezone=settings.TZ)
                 logger.info("[訂閱按年份自動設 4K] 已排程立即掃描現有空白解析度訂閱...")
@@ -177,6 +222,8 @@ class SubscribeAuto4K(_PluginBase):
             title = str(sub.name or _field(mediainfo, "title") or f"ID:{sub.id}")
             self._record_history(title=title, media_type=str(sub.type or ""), year=year, source="新增訂閱")
             logger.info(f"[訂閱按年份自動設 4K] 已將新訂閱《{title}》({year}) 解析度設為 4K。")
+        except _STRUCTURAL_ERRORS as e:
+            self._trigger_failsafe(f"新增訂閱事件處理介面結構異常：{e}")
         except Exception as e:
             logger.error(f"[訂閱按年份自動設 4K] 處理新增訂閱事件失敗：{e}")
 
@@ -199,6 +246,8 @@ class SubscribeAuto4K(_PluginBase):
                 self._record_history(title=title, media_type=str(sub.type or ""), year=year, source="批次掃描")
                 updated += 1
             logger.info(f"[訂閱按年份自動設 4K] 已完成現有訂閱掃描：更新 {updated} 項、略過 {skipped} 項。")
+        except _STRUCTURAL_ERRORS as e:
+            self._trigger_failsafe(f"批次掃描訂閱介面結構異常：{e}")
         except Exception as e:
             logger.error(f"[訂閱按年份自動設 4K] 執行批次掃描失敗：{e}")
 
@@ -339,6 +388,7 @@ class SubscribeAuto4K(_PluginBase):
         }
 
     def get_page(self) -> List[dict]:
+        last_error = str(self.get_data("last_error") or "")
         history = self.get_data("history") or []
         if not isinstance(history, list):
             history = []
@@ -368,12 +418,25 @@ class SubscribeAuto4K(_PluginBase):
             for item in history
         ]
 
-        content: List[dict] = [
+        content: List[dict] = []
+        if last_error:
+            content.append(
+                {
+                    "component": "VAlert",
+                    "props": {
+                        "type": "error",
+                        "variant": "tonal",
+                        "class": "mb-2",
+                        "text": f"Fail-Safe 已觸發並自動關閉插件：{last_error}",
+                    },
+                }
+            )
+        content.append(
             {
                 "component": "VAlert",
                 "props": {"type": alert_type, "variant": "tonal", "text": status_text},
             }
-        ]
+        )
         if rows:
             content.append(
                 {
